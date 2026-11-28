@@ -23,7 +23,7 @@ from ml_models import ItemResponseTheory, BayesianKnowledgeTracing, DifficultyAd
 from adaptive_integration import AdaptiveIntegration
 
 OPENAI_API_KEY   = os.getenv("GROQ_API_KEY", "").strip() or "missing-set-GROQ_API_KEY-in-env"
-OPENAI_MODEL     = os.getenv("GROQ_MODEL", "llama-3.3-70b-versatile")
+OPENAI_MODEL     = os.getenv("GROQ_MODEL", "openai/gpt-oss-120b")
 HOST             = os.getenv("HOST", "0.0.0.0")
 PORT             = int(os.getenv("PORT", "8000"))
 MAX_UPLOAD_MB    = int(os.getenv("MAX_UPLOAD_MB", "10"))
