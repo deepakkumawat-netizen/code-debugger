@@ -26,8 +26,52 @@ _GROQ_KEY   = (os.getenv("GROQ_API_KEY")      or "").strip()
 _ANTHRO_KEY = (os.getenv("ANTHROPIC_API_KEY") or "").strip()
 _GEMINI_KEY = (os.getenv("GEMINI_API_KEY")    or "").strip()
 
-GROQ_PRIMARY = os.getenv("GROQ_MODEL", "openai/gpt-oss-120b")
-GROQ_FALLBACK_MODELS = [GROQ_PRIMARY, "openai/gpt-oss-20b", "openai/gpt-oss-20b"]
+# ── Groq model resolution ─────────────────────────────────────────────────────
+# Groq retires models on a rolling basis. A GROQ_MODEL env var left pointing at
+# a retired id (e.g. an old Render dashboard value overriding render.yaml) used
+# to 404 every single request. Values set in the Render dashboard win over
+# render.yaml, so this cannot be fixed by editing render.yaml alone — the code
+# itself has to refuse to use a known-dead id.
+RETIRED_GROQ_MODELS = {
+    "llama-3.3-70b-versatile",
+    "llama-3.1-70b-versatile",
+    "llama-3.1-8b-instant",
+    "llama3-70b-8192",
+    "llama3-8b-8192",
+    "gemma2-9b-it",
+    "gemma-7b-it",
+    "mixtral-8x7b-32768",
+    "meta-llama/llama-4-scout-17b-16e-instruct",
+}
+
+# Known-good Groq chat models, best first. Always appended to the chain so the
+# service still answers when GROQ_MODEL is unset, misspelled, or retired.
+GROQ_KNOWN_GOOD = ["openai/gpt-oss-120b", "openai/gpt-oss-20b"]
+
+
+def resolve_groq_model() -> str:
+    """The Groq model id to use for direct (non-fallback) calls."""
+    return _build_groq_chain()[0]
+
+
+def _build_groq_chain() -> list:
+    chain = []
+    configured = (os.getenv("GROQ_MODEL") or "").strip()
+    if configured and configured not in RETIRED_GROQ_MODELS:
+        chain.append(configured)
+    elif configured:
+        print(
+            f"[llm] Ignoring GROQ_MODEL={configured!r} — that model is retired on "
+            f"Groq. Falling back to {GROQ_KNOWN_GOOD[0]}."
+        )
+    for m in GROQ_KNOWN_GOOD:
+        if m not in chain:
+            chain.append(m)
+    return chain
+
+
+GROQ_FALLBACK_MODELS = _build_groq_chain()
+GROQ_PRIMARY = GROQ_FALLBACK_MODELS[0]
 
 CLAUDE_MODEL = os.getenv("ANTHROPIC_MODEL", "claude-haiku-4-5")
 GEMINI_MODEL = os.getenv("GEMINI_MODEL", "gemini-flash-latest")
@@ -59,6 +103,22 @@ def _is_rate_limit(err: Exception) -> bool:
     msg = str(err).lower()
     return any(s in msg for s in (
         "rate_limit", "429", "tokens per day", "tpd", "quota", "rate limit",
+    ))
+
+
+def _is_model_unavailable(err: Exception) -> bool:
+    """A model id the provider no longer serves (retired, renamed, or not
+    enabled for this account). Retryable with a *different* model, so the
+    chain should move on rather than abort — previously this raised and took
+    the whole request down, including the paid safety-net tiers below."""
+    msg = str(err).lower()
+    return any(s in msg for s in (
+        "does not exist or you do not have access",
+        "model_not_found",
+        "model_decommissioned",
+        "decommissioned",
+        "has been deprecated",
+        "is not supported",
     ))
 
 
@@ -290,10 +350,15 @@ def chat_with_fallback(messages, prefer_anthropic: bool = True, prefer_gemini: b
             try:
                 return _groq.chat.completions.create(model=model, messages=messages, **kwargs)
             except Exception as e:
-                if not _is_rate_limit(e):
-                    raise
                 last_err = e
-                print(f"[llm] Groq {model} rate-limited, trying next…")
+                if _is_rate_limit(e):
+                    print(f"[llm] Groq {model} rate-limited, trying next…")
+                    continue
+                if _is_model_unavailable(e):
+                    print(f"[llm] Groq model {model!r} unavailable — trying next…")
+                    continue
+                # A genuine bug (bad request, auth, network) — surface it.
+                raise
 
     # ── Tier 4: Whichever paid provider wasn't tried first ───────────────
     # If prefer_gemini was on, try Claude here. If prefer_anthropic was on

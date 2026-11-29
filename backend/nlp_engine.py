@@ -17,7 +17,10 @@ class NLPEngine:
             api_key=os.getenv("GROQ_API_KEY", "").strip() or "missing-set-GROQ_API_KEY-in-env",
             base_url="https://api.groq.com/openai/v1"
         )
-        self.model = os.getenv("GROQ_MODEL", "openai/gpt-oss-120b")
+        # Resolved centrally so a stale/retired GROQ_MODEL env var set in the
+        # Render dashboard can't 404 every /api/nlp/* request.
+        from llm_client import resolve_groq_model
+        self.model = resolve_groq_model()
 
     def analyze_question(self, question: str, context: str = "") -> dict:
         """

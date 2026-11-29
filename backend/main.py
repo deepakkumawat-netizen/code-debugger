@@ -23,7 +23,6 @@ from ml_models import ItemResponseTheory, BayesianKnowledgeTracing, DifficultyAd
 from adaptive_integration import AdaptiveIntegration
 
 OPENAI_API_KEY   = os.getenv("GROQ_API_KEY", "").strip() or "missing-set-GROQ_API_KEY-in-env"
-OPENAI_MODEL     = os.getenv("GROQ_MODEL", "openai/gpt-oss-120b")
 HOST             = os.getenv("HOST", "0.0.0.0")
 PORT             = int(os.getenv("PORT", "8000"))
 MAX_UPLOAD_MB    = int(os.getenv("MAX_UPLOAD_MB", "10"))
@@ -34,9 +33,12 @@ ALLOWED_ORIGINS = ["*"] if _raw_origins.strip() == "*" else [o.strip() for o in 
 
 client = OpenAI(api_key=OPENAI_API_KEY, base_url="https://api.groq.com/openai/v1")
 
-# Multi-provider chat helper: Groq 70B → Groq 8B → Groq Gemma → Claude Haiku.
+# Multi-provider chat helper: Groq gpt-oss-120b → gpt-oss-20b → Claude/Gemini.
 # Use for all non-streaming calls so a single quota hit doesn't kill the tool.
-from llm_client import chat_with_fallback
+from llm_client import chat_with_fallback, resolve_groq_model
+
+# Resolved via llm_client so a stale/retired GROQ_MODEL env var can't poison it.
+OPENAI_MODEL = resolve_groq_model()
 
 app = FastAPI(title="Coding Assistant API", version="3.0.0")
 app.add_middleware(CORSMiddleware, allow_origins=ALLOWED_ORIGINS, allow_credentials=True, allow_methods=["*"], allow_headers=["*"])
